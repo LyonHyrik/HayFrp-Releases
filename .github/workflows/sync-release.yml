@@ -1,0 +1,83 @@
+name: Sync Release from Private HayFrp
+
+# 仅在本公有仓库打 tag 后触发：回拉私有仓库 LyonHyrik/HayFrp 同 tag 的
+# Release 二进制并发布到本仓库，供 frps/frpc 自动热更新下载。
+# 私有仓库没有对应 tag 的 Release 时直接失败。
+on:
+  push:
+    tags:
+      - '**'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '要同步的 tag（必须与私有仓库 Release tag 一致）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync matching private release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          if [ -z "$TAG" ]; then
+            echo "::error::未获取到 tag 名称"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download private release assets
+        env:
+          PRIVATE_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE_REPO: LyonHyrik/HayFrp
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRIVATE_TOKEN:-}" ]; then
+            echo "::error::缺少 Secret PRIVATE_REPO_TOKEN（需具备 ${PRIVATE_REPO} 的 Contents: read 权限）"
+            exit 1
+          fi
+          export GH_TOKEN="$PRIVATE_TOKEN"
+          if ! gh release view "$TAG" --repo "$PRIVATE_REPO" >/dev/null 2>&1; then
+            echo "::error::私有仓库 ${PRIVATE_REPO} 不存在 tag ${TAG} 对应的 Release，同步失败"
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/private-release"
+          gh release download "$TAG" --repo "$PRIVATE_REPO" \
+            --dir "${RUNNER_TEMP}/private-release" --pattern 'frp*'
+          ls -lh "${RUNNER_TEMP}/private-release"
+
+      - name: Publish concise release to public repo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          WORKDIR="${RUNNER_TEMP}/private-release"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          printf 'HayFrp %s\n' "$TAG" > "$NOTES_FILE"
+          mapfile -t ASSETS < <(find "$WORKDIR" -maxdepth 1 -type f -name 'frp*' -printf '%f\n' | sort)
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "::error::私有 Release ${TAG} 中没有 frp* 二进制产物，同步失败"
+            exit 1
+          fi
+          cd "$WORKDIR"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" "${ASSETS[@]}"
+          fi
