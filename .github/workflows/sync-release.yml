@@ -41,13 +41,13 @@ jobs:
 
       - name: Download private release assets
         env:
-          PRIVATE_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE_TOKEN: ${{ secrets.HAYFRP_TOKEN }}
           PRIVATE_REPO: LyonHyrik/HayFrp
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "${PRIVATE_TOKEN:-}" ]; then
-            echo "::error::缺少 Secret PRIVATE_REPO_TOKEN（需具备 ${PRIVATE_REPO} 的 Contents: read 权限）"
+            echo "::error::缺少 Secret HAYFRP_TOKEN（需具备 ${PRIVATE_REPO} 的 Contents: read 权限）"
             exit 1
           fi
           export GH_TOKEN="$PRIVATE_TOKEN"
