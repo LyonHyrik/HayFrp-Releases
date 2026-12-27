@@ -63,6 +63,7 @@ jobs:
       - name: Publish concise release to public repo
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
