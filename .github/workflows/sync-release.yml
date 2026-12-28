@@ -70,12 +70,25 @@ jobs:
           WORKDIR="${RUNNER_TEMP}/private-release"
           NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
           printf 'HayFrp %s\n' "$TAG" > "$NOTES_FILE"
+          cd "$WORKDIR"
+          # 确保公有 Release 始终带有 SHA256 校验和文件；私有 Release 若漏带则现场补生成。
+          for prog in frps frpc; do
+            sum="${prog}_sha256_checksums.txt"
+            if [ ! -s "$sum" ]; then
+              : > "$sum"
+              for bin in "${prog}"_*; do
+                [ -f "$bin" ] || continue
+                [ "$bin" = "$sum" ] && continue
+                sha256sum "$bin" >> "$sum"
+              done
+              echo "::warning::私有 Release ${TAG} 缺少 ${sum}，已根据产物现场生成"
+            fi
+          done
           mapfile -t ASSETS < <(find "$WORKDIR" -maxdepth 1 -type f -name 'frp*' -printf '%f\n' | sort)
           if [ "${#ASSETS[@]}" -eq 0 ]; then
             echo "::error::私有 Release ${TAG} 中没有 frp* 二进制产物，同步失败"
             exit 1
           fi
-          cd "$WORKDIR"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
             gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES_FILE"
